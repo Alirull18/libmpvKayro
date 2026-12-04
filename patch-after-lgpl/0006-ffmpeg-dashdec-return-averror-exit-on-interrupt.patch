@@ -1,0 +1,61 @@
+From c6cbc20d3962fc0e20444172684e8316022627e0 Mon Sep 17 00:00:00 2001
+From: Alirull18 <Alirull18@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 01:17:17 +0800
+Subject: [PATCH] ffmpeg: return AVERROR_EXIT from dash_read_packet when
+ interrupted
+
+Adds an FFmpeg source patch for libavformat/dashdec.c so stopping, reloading, or closing an active live DASH stream returns AVERROR_EXIT instead of 0 with an empty packet, preventing read_frame_internal() from spinning at 100% CPU forever.
+---
+ ...dec-return-averror-exit-on-interrupt.patch | 27 +++++++++++++++++++
+ packages/ffmpeg.cmake                         |  1 +
+ 2 files changed, 28 insertions(+)
+ create mode 100644 packages/ffmpeg-0001-dashdec-return-averror-exit-on-interrupt.patch
+
+diff --git a/packages/ffmpeg-0001-dashdec-return-averror-exit-on-interrupt.patch b/packages/ffmpeg-0001-dashdec-return-averror-exit-on-interrupt.patch
+new file mode 100644
+index 0000000..6ad75ee
+--- /dev/null
++++ b/packages/ffmpeg-0001-dashdec-return-averror-exit-on-interrupt.patch
+@@ -0,0 +1,27 @@
++From 706d88dff412e5860d8a26b8e4b65cfb5558681d Mon Sep 17 00:00:00 2001
++From: Alirull18 <Alirull18@users.noreply.github.com>
++Date: Sat, 5 Dec 2026 01:17:16 +0800
++Subject: [PATCH] avformat/dashdec: return AVERROR_EXIT from dash_read_packet
++ on interrupt
++
++When ff_check_interrupt(c->interrupt_callback) is already non-zero on entry to dash_read_packet(), the while loop does not run and ret remains 0 with an empty packet, causing read_frame_internal() to loop indefinitely at 100% CPU.
++---
++ libavformat/dashdec.c | 2 ++
++ 1 file changed, 2 insertions(+)
++
++diff --git a/libavformat/dashdec.c b/libavformat/dashdec.c
++index 85fb709..cf04606 100644
++--- a/libavformat/dashdec.c
+++++ b/libavformat/dashdec.c
++@@ -2515,6 +2515,8 @@ static int dash_read_packet(AVFormatContext *s, AVPacket *pkt)
++             return FFERROR_REDO;
++         }
++     }
+++    if (ff_check_interrupt(c->interrupt_callback))
+++        return AVERROR_EXIT;
++     return ret;
++ }
++ 
++-- 
++2.54.0.windows.1
++
+diff --git a/packages/ffmpeg.cmake b/packages/ffmpeg.cmake
+index c24f75e..32cb1b7 100644
+--- a/packages/ffmpeg.cmake
++++ b/packages/ffmpeg.cmake
+@@ -16,6 +16,7 @@ ExternalProject_Add(ffmpeg
+     GIT_CLONE_FLAGS "--sparse --filter=tree:0"
+     GIT_CLONE_POST_COMMAND "sparse-checkout set --no-cone /* !tests/ref/fate"
+     UPDATE_COMMAND ""
++    PATCH_COMMAND ${EXEC} git am --3way ${CMAKE_CURRENT_SOURCE_DIR}/ffmpeg-*.patch
+     CONFIGURE_COMMAND ${EXEC} CONF=1 <SOURCE_DIR>/configure
+         --cross-prefix=${TARGET_ARCH}-
+         --prefix=${MINGW_INSTALL_PREFIX}
+-- 
+2.54.0.windows.1
+
