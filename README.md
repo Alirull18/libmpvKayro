@@ -1,51 +1,150 @@
-# libmpv (LGPL) build for KayroTv
+# libmpvKayro
 
-Builds `libmpv-2.dll` for 64-bit Windows with GitHub Actions, for use by KayroTv. The goal is a player library whose licence and source are documented, and that we can rebuild ourselves instead of depending on someone else's releases.
+[![Workflow](https://img.shields.io/badge/build-libmpv--lgpl-blue?logo=github-actions)](.github/workflows/libmpv-lgpl.yml)
+[![Latest Release](https://img.shields.io/github/v/release/Alirull18/libmpvKayro?label=latest%20release)](https://github.com/Alirull18/libmpvKayro/releases/latest)
+[![Platform](https://img.shields.io/badge/platform-Windows%20x64-0078D4?logo=windows)](https://github.com/Alirull18/libmpvKayro/releases)
+[![Scripts License](https://img.shields.io/badge/scripts-MIT-green)](LICENSE)
+[![Library License](https://img.shields.io/badge/libmpv-LGPLv2.1%2B%20%2F%20FFmpeg%20LGPLv3%2B-orange)](#license-and-compliance)
 
-## What it does
+Reproducible GitHub Actions build of an **LGPL-only `libmpv-2.dll`** (Windows x86_64) for **KayroTv**, with pinned upstream sources, automated FFmpeg license checks, corresponding source archiving, and per-tree license collection.
 
-`.github/workflows/libmpv-lgpl.yml` (manual run only):
+> **Important:** The compiled `libmpv-2.dll` is intended to be shipped as a **separate, replaceable dynamic library** alongside `kayro-desktop.exe` with full LGPLv3 and third-party notices and a valid offer for the matching release's corresponding source.
 
-1. Checks out [shinchiro/mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake), the build system for mpv and its libraries, at the commit you give (blank = latest).
-2. Applies `patch/*.patch`, then `compile-lgpl-libmpv.patch`, which disables the GPL-only and non-free parts of FFmpeg and mpv, then `patch-after-lgpl/*.patch` (local fixes and the slim build, see below).
-3. Pins every source tree (`scripts/pin-sources.sh`): the commit named in `sources.lock` if that file exists, otherwise the last commit at or before the *sources_cutoff* date, which defaults to the toolchain commit's date so the toolchain's own patches apply. `build.sh` no longer runs `ninja update`, which moved every library to its newest commit.
-4. Builds with `build.sh` (GCC toolchain, x86_64, libmpv only). The whole job output is kept as `build-full.log` in the `build-logs` artifact, next to every package log.
-5. **Checks the licence from the build tree** (`scripts/check-licence.sh`): FFmpeg's configure command and the `License:` line its configure printed. It fails on `--enable-gpl`, `--enable-nonfree` or a non-LGPL licence, and it fails when that evidence is missing, so it cannot pass by finding nothing. An LGPLv3 FFmpeg is recorded as `lgplv3-not-accepted` unless *accept_lgplv3* is ticked.
-6. Writes `BUILD-INFO.txt` (pinned refs, cutoff, toolchain and compiler versions, hashes, link to the run), the FFmpeg configure command and licence, the mpv meson options, `PACKAGE-CONTENTS.sha256`, `host-packages.txt`, `SOURCES.txt` plus `kayro-libmpv-sources.tar.xz.part-NN` (the source of every tree), and `licenses/` (each tree's licence files, with `MISSING.txt` for trees that have none).
-7. Optionally publishes all of that as a GitHub release, refused while the licence status is `lgplv3-not-accepted`. Each run gets its own tag; releases are never replaced or deleted.
+## Table of Contents
 
-## How to run it
+- [Latest Verified Release](#latest-verified-release)
+- [How It Works](#how-it-works)
+- [Usage](#usage)
+  - [Workflow Inputs](#workflow-inputs)
+- [Patch Stack & Slim Media Profile](#patch-stack--slim-media-profile)
+- [Release Artifacts](#release-artifacts)
+- [Post-Build Verification Checklist](#post-build-verification-checklist)
+- [Reproducibility](#reproducibility)
+- [Repository Layout](#repository-layout)
+- [License and Compliance](#license-and-compliance)
+- [Credits](#credits)
 
-Actions tab, **libmpv-lgpl**, **Run workflow**. Leave *sources_cutoff* blank unless you change *toolchain_ref*. Tick *accept_lgplv3* only once the owner has accepted an LGPLv3 FFmpeg, and *publish* to create a release. A cold build downloads and compiles the GCC toolchain and about sixty libraries, so expect it to take hours; the job limit is six hours.
+## Latest Verified Release
 
-## Slim build for KayroTV
+| Property | Value |
+| --- | --- |
+| Release tag | [`libmpv-lgpl-2026-12-04-8e5a96fc45-r47385790388`](https://github.com/Alirull18/libmpvKayro/releases/tag/libmpv-lgpl-2026-12-04-8e5a96fc45-r47385790388) |
+| Workflow run | [`47385790388`](https://github.com/Alirull18/libmpvKayro/actions/runs/47385790388) (`2026-12-04T17:34:35Z`) |
+| mpv commit | `8e5a96fc456c041c7dcfccc19467e439bbeb8aab` (`gpl=false`, `libmpv=true`, `lua=disabled`, `javascript=disabled`) |
+| FFmpeg commit | `0e65d4c5e21b8f2d3297851222b1394faa3cb861` (LGPLv3+, no `--enable-gpl` / `--enable-nonfree`) |
+| Toolchain | `shinchiro/mpv-winbuild-cmake` @ `51c1dd9cbfc3ca7d8c70898213a0e28d28c7dc63` |
+| `libmpv-2.dll` size | `57,819,150` bytes (`55.14` MiB) |
+| `libmpv-2.dll` SHA-256 | `71d0dc2f1f58c5755747bf517443ee4215532d3a28ee20fd6789eb7f4092cf79` |
+| Package `.7z` SHA-256 | `70096decda15c4d53dfdad63dbf8398135dd71d2152c541ca6ae1ab743da848c` |
 
-`patch-after-lgpl/0004-slim-libmpv-for-kayrotv.patch` trims the DLL to what KayroTV uses (`MpvHost.cs` embeds mpv with `wid`, default `gpu-next` on d3d11, `config=no`, `load-scripts=no`, `ytdl=no`, `osc=no`). The job log, the step summary and `BUILD-INFO.txt` report the size of `libmpv-2.dll`.
+## How It Works
 
-- **Removed:** the AV1 encoders (aom, SVT-AV1; dav1d still decodes), lame, libwebp, libvpx, opus, vorbis and speex (FFmpeg decodes VP8/VP9/Opus/Vorbis natively; speex is obsolete), vapoursynth, libjxl, libopenmpt, libmodplug, libaribcaption, libmysofa, libbs2b, libbluray, uavs3d, OpenAL, lcms2 in FFmpeg and mpv, OpenSSL and libssh. In mpv: Lua and JavaScript (luajit, mujs), SDL2 gamepad, libarchive, uchardet, vapoursynth. FFmpeg encoders are limited to `png` and `mjpeg` (screenshots), and muxers, devices and programs are disabled.
-- **Kept:** every FFmpeg decoder, demuxer, parser, bitstream filter, filter and protocol (restricting them is too risky), libplacebo/shaderc/spirv-cross/Vulkan headers, d3d11va, dxva2, NVDEC and AMF headers, dav1d, libass with freetype, fribidi, harfbuzz and fontconfig, libxml2 (DASH), zimg, libsoxr, libpng and libjpeg and libcurl.
-- **TLS uses Windows SChannel**, in FFmpeg (`--enable-schannel`) and in curl, so OpenSSL is no longer built or linked. FFmpeg's `tls-ca-file` option no longer has any effect; the system certificate store is used. KayroTV sets `tls-ca-file` only in debug builds.
+The manual workflow [`.github/workflows/libmpv-lgpl.yml`](.github/workflows/libmpv-lgpl.yml) performs:
 
-`patch-after-lgpl/0005-drop-more-unused-parts-for-kayrotv.patch` makes a few more conservative cuts, all unused by `MpvHost.cs` (default vo, `hwdec` auto, d3d11va or no):
+1. **Checkout toolchain** — Checks out [`shinchiro/mpv-winbuild-cmake`](https://github.com/shinchiro/mpv-winbuild-cmake) at the requested commit.
+2. **Apply patches** — Applies `patch/*.patch`, `compile-lgpl-libmpv.patch` (disables GPL/non-free FFmpeg and mpv options), and `patch-after-lgpl/*.patch` (local fixes and the KayroTv slim profile).
+3. **Pin sources** — Runs `scripts/pin-sources.sh` to lock every source tree using `sources.lock` (if present) or the latest commit at or before `sources_cutoff` (defaulting to the toolchain commit date). `build.sh` does not run `ninja update`.
+4. **Build** — Runs `build.sh` (GCC toolchain, `x86_64`, `libmpv` only) inside `ghcr.io/archlinux/archlinux:base-devel`. Full output is saved as `build-full.log` in the `build-logs` artifact.
+5. **Verify FFmpeg license** — Runs `scripts/check-licence.sh` against the actual FFmpeg build-tree configure output. Fails on `--enable-gpl`, `--enable-nonfree`, non-LGPL license output, or missing evidence. An LGPLv3 FFmpeg is marked `lgplv3-not-accepted` unless `accept_lgplv3` is enabled.
+6. **Archive provenance & sources** — Writes `BUILD-INFO.txt`, `PACKAGE-CONTENTS.sha256`, `SOURCES.txt`, `host-packages.txt`, `ffmpeg-configure-command.txt`, `ffmpeg-license.txt`, `mpv-meson-options.txt`, split corresponding-source archives (`kayro-libmpv-sources.tar.xz.part-NN`), and `licenses/` (`licenses.tar.gz` plus `MISSING.txt`).
+7. **Publish (optional)** — Creates an immutable GitHub Release when `publish` is checked and the license status is accepted. Each run uses a unique tag; existing releases are never overwritten or deleted.
 
-- **Removed in 0005:** mpv sixel output (`-Dsixel=disabled`, libsixel) and subrandr (`-Dsubrandr=disabled`; libass still renders SRT, ASS and WebVTT); FFmpeg's libplacebo filter (`--enable-libplacebo`; mpv keeps its own libplacebo); FFmpeg CUDA filters (`--enable-cuda-llvm`) and the separate `*_cuvid` decoders (`--enable-cuvid`; NVDEC stays); FFmpeg VA-API (`--enable-vaapi`) and libva (Windows only).
-- **Still kept:** Vulkan, libplacebo in mpv, shaderc, spirv-cross, lcms2 (libplacebo), zimg, soxr, libxml2, libass and the fonts stack, dav1d, curl, and every FFmpeg decoder, demuxer, parser, filter and protocol.
+## Usage
 
-The full capability list every platform must keep (macOS, Linux, iPhone included) is in [docs/KAYROTV-MEDIA-PROFILE.md](docs/KAYROTV-MEDIA-PROFILE.md).
+Runs are **manual only** (`workflow_dispatch`). Navigate to **Actions → libmpv-lgpl → Run workflow**.
 
-After every build, test the channels before shipping: HLS, DASH (including ClearKey), MPEG-TS, HTTPS (several CDNs, TLS 1.2 and 1.3), RTMP, subtitles (SRT, ASS, WebVTT), screenshots, and the audio filters (acompressor, equalizer, dynaudnorm, bass, treble) and `deinterlace=auto`.
+> A cold build downloads and compiles the GCC toolchain plus ~60 libraries and takes several hours (job timeout: 6 hours). Cached runs resume from the saved `build64`, `src_packages`, and `install_rustup` directories.
 
-## Licence position (read this before shipping)
+### Workflow Inputs
 
-- The build scripts here are MIT (see `LICENSE`, from [zhongfly/mpv-winbuild](https://github.com/zhongfly/mpv-winbuild), commit `37b83557ec1cb08a241defc77f60cb151f7b314c`).
-- The output is meant to be an **LGPL** libmpv with a statically linked LGPL FFmpeg (the upstream project describes its `mpv-dev-lgpl` package as LGPLv2.1+ for libmpv and LGPLv3 for the FFmpeg inside it). The upstream author adds: "I'm not a lawyer and can't guarantee that I've disabled all LGPL-incompatible packages, use at your own risk." The same applies here.
-- The flag check in step 4 catches FFmpeg's own switches only. It does not prove that every other bundled library is LGPL-compatible. Someone responsible for the licence must read `SOURCES.txt` and the licence files in the source archive before a public release.
-- Ship `libmpv-2.dll` as a separate file next to the application so that users can replace it, and include the LGPL notices and a link to the matching release in the application.
+| Input | Default | Description |
+| --- | --- | --- |
+| `toolchain_ref` | `bda10a2816ce9908d419b3f4b564227330457e76` | `shinchiro/mpv-winbuild-cmake` commit or branch (exact commit is always recorded). |
+| `sources_cutoff` | `""` | ISO 8601 cutoff date for source pinning. Blank defaults to the toolchain commit date so its patches apply cleanly. |
+| `accept_lgplv3` | `false` | Confirms owner acceptance of an LGPLv3 FFmpeg (decisions D14/D36). Required for release publication. |
+| `clean_cache` | `false` | Discards restored build caches and builds from scratch. Recommended after removing dependencies in patches. |
+| `publish` | `false` | Publishes artifacts as a new immutable GitHub Release. |
 
-## Reproducing a build
+## Patch Stack & Slim Media Profile
 
-Sources are pinned by date, so running again with the same *toolchain_ref* and *sources_cutoff* builds the same commits, unless an upstream rewrites its history. To pin exactly, copy a release's `SOURCES.txt` to `sources.lock` and commit it. Not pinned: the Arch container image and its packages (versions recorded in `host-packages.txt`) and the Rust toolchain from rustup (version in `BUILD-INFO.txt`), so binaries are not expected to be byte-identical.
+KayroTv's Windows desktop shell (`apps/desktop`, Rust + GPUI) dynamically loads `libmpv-2.dll` at runtime via `apps/desktop/src/player/mpv.rs`. The slim patches trim unused components (reducing the DLL from ~101 MiB to `55.14` MiB) while preserving playback fidelity.
+
+| Patch | Summary |
+| --- | --- |
+| `patch/0002-spirv-cross-shaderc-skip-unused-stuff.patch` | Skips unused `spirv-cross` and `shaderc` targets. |
+| `compile-lgpl-libmpv.patch` | Disables GPL-only and non-free FFmpeg and mpv options. |
+| `patch-after-lgpl/0001-ffmpeg-drop-libvpl.patch` | Drops `libvpl` from FFmpeg. |
+| `patch-after-lgpl/0002-curl-drop-http3.patch` | Drops HTTP/3 support from `curl`. |
+| `patch-after-lgpl/0003-curl-link-the-OpenSSL-dependencies-last-so-configure.patch` | Adjusts `curl` link order for configure checks. |
+| `patch-after-lgpl/0004-slim-libmpv-for-kayrotv.patch` | Switches TLS to Windows SChannel (`--enable-schannel`), removes OpenSSL/libssh, Lua/JS (`luajit`, `mujs`), unused encoders/muxers/devices, and niche libraries. |
+| `patch-after-lgpl/0005-drop-more-unused-parts-for-kayrotv.patch` | Removes `sixel`, `subrandr`, FFmpeg's `libplacebo` filter (mpv keeps its own), `cuda-llvm`, `cuvid` (NVDEC stays), and `vaapi`/`libva`. |
+| `patch-after-lgpl/0006-ffmpeg-dashdec-return-averror-exit-on-interrupt.patch` | Fixes a 100% CPU spin in `libavformat/dashdec.c` (`dash_read_packet`) by returning `AVERROR_EXIT` when already interrupted. |
+
+- **Kept:** All FFmpeg decoders, demuxers, parsers, bitstream filters, filters, and protocols; `libplacebo`, `shaderc`, `spirv-cross`, Vulkan headers; `d3d11va`, `d3d12va`, `dxva2`, NVDEC, and AMF headers; `dav1d`; `libass` (`freetype`, `fribidi`, `harfbuzz`, `fontconfig`); `libxml2` (DASH); `zimg`; `libsoxr`; `libpng`; `libjpeg`; `libcurl`.
+- **TLS:** Uses Windows SChannel in FFmpeg and `curl`. The system certificate store is used; FFmpeg's `tls-ca-file` option has no effect.
+- **Note on cached builds:** If `clean_cache` is unchecked after removing a dependency, stale `.pc` files from a prior cache can still be detected (e.g., `sdl2` and `libva` in `2026-12-04`, both permissively licensed). Tick `clean_cache=true` for a fully clean rebuild.
+
+See [`docs/KAYROTV-MEDIA-PROFILE.md`](docs/KAYROTV-MEDIA-PROFILE.md) for the full cross-platform media capability baseline.
+
+## Release Artifacts
+
+Every published release bundles:
+
+- `libmpv-2.dll` and import library `libmpv.dll.a`
+- `BUILD-INFO.txt`, `SHA256SUMS.txt`, and `PACKAGE-CONTENTS.sha256`
+- `ffmpeg-configure-command.txt`, `ffmpeg-license.txt`, and `mpv-meson-options.txt`
+- `SOURCES.txt` and `kayro-libmpv-sources.tar.xz.part-*` (corresponding source for every tree)
+- `licenses.tar.gz` (collected license files plus `MISSING.txt`)
+- `host-packages.txt` (Arch container package versions)
+
+## Post-Build Verification Checklist
+
+Before shipping a new `libmpv-2.dll` with KayroTv, verify:
+
+- [ ] `PACKAGE-CONTENTS.sha256` matches local `libmpv-2.dll` and `libmpv.dll.a`
+- [ ] `ffmpeg-license.txt` reports LGPLv3+ with no `--enable-gpl` / `--enable-nonfree`
+- [ ] Playback works for **HLS**, **DASH** (including ClearKey), **MPEG-TS**, **HTTPS** (TLS 1.2/1.3 across CDNs), and **RTMP**
+- [ ] Subtitles render properly (**SRT**, **ASS**, **WebVTT**)
+- [ ] Screenshots work (`png` / `mjpeg` encoders)
+- [ ] Audio filters work (`acompressor`, `equalizer`, `dynaudnorm`, `bass`, `treble`) and `deinterlace=auto`
+- [ ] Stopping/reloading an active live DASH stream exits cleanly with no 100% CPU spin
+
+## Reproducibility
+
+Sources are pinned by date (`sources_cutoff`). Rerunning with the same `toolchain_ref` and `sources_cutoff` checks out the same upstream commits unless an upstream rewrites history. For exact commit pinning, copy a release's `SOURCES.txt` to `sources.lock` and commit it.
+
+Not pinned: the Arch Linux container image, its package versions (recorded in `host-packages.txt`), and the Rust toolchain installed via `rustup` (recorded in `BUILD-INFO.txt`). Output binaries are therefore reproducible in source composition rather than byte-for-byte identical.
+
+## Repository Layout
+
+```text
+.
+├── .github/workflows/libmpv-lgpl.yml   # Manual CI build, license check, and release workflow
+├── docs/KAYROTV-MEDIA-PROFILE.md       # Cross-platform codec/protocol/filter baseline
+├── patch/                              # Pre-LGPL toolchain patches
+├── patch-after-lgpl/                   # Post-LGPL KayroTv slim profile and FFmpeg fixes
+├── scripts/
+│   ├── archive-sources.sh              # Packages corresponding sources into split tar.xz parts
+│   ├── check-licence.sh                # Fails on GPL/non-free or missing FFmpeg license evidence
+│   ├── collect-licenses.sh             # Collects license files and writes MISSING.txt
+│   └── pin-sources.sh                  # Pins upstream trees by sources.lock or cutoff date
+├── build.sh                            # GCC x86_64 libmpv build entrypoint
+├── compile-lgpl-libmpv.patch           # Upstream LGPL configure patch
+├── LICENSE                             # MIT license for build scripts
+└── README.md
+```
+
+## License and Compliance
+
+- **Build scripts:** [MIT](LICENSE), derived from [`zhongfly/mpv-winbuild`](https://github.com/zhongfly/mpv-winbuild) (`37b83557ec1cb08a241defc77f60cb151f7b314c`).
+- **Compiled library (`libmpv-2.dll`):** Built as **LGPLv2.1+** for `libmpv` with a statically linked **LGPLv3+** FFmpeg (`--enable-version3`, no `--enable-gpl`, no `--enable-nonfree`).
+- **Limits of automated checks:** `scripts/check-licence.sh` validates FFmpeg's configure flags and printed license only. It does **not** legally prove that every dependency is LGPL-compatible. Review `SOURCES.txt`, `licenses.tar.gz`, and `MISSING.txt` before any public release.
+  - *Note on `2026-12-04` `MISSING.txt` (29 trees):* Manual audit confirmed only 4 trees are linked/used in `libmpv-2.dll`, all LGPLv3-compatible: `libiconv` (LGPL-2.1+), `amf-headers` (MIT), `angle-headers` (BSD-3-Clause), and `nvcodec-headers` (MIT). The remaining 25 are build-time toolchain or unbuilt/unused source trees (including `xvidcore`, which is never built).
+- **Distribution requirements:** Ship `libmpv-2.dll` as a separate, user-replaceable file next to the application, include LGPLv3 + third-party notices (`THIRD_PARTY_NOTICES.txt` in KayroTv), and link to the matching GitHub Release for corresponding source.
+
+> *Disclaimer:* Neither upstream nor this repository constitutes legal advice. Verify license compliance with qualified counsel before public commercial distribution.
 
 ## Credits
 
-Build system: shinchiro/mpv-winbuild-cmake. LGPL patch and workflow design: zhongfly/mpv-winbuild (MIT).
+- Build system: [`shinchiro/mpv-winbuild-cmake`](https://github.com/shinchiro/mpv-winbuild-cmake)
+- LGPL patch and workflow design: [`zhongfly/mpv-winbuild`](https://github.com/zhongfly/mpv-winbuild) (MIT)
